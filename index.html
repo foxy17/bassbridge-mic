@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>BassBridge microphone</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { background: #0f1115; color: #e9ecf1; font: 17px/1.5 system-ui, sans-serif; min-height: 100dvh;
+    display: flex; flex-direction: column; align-items: center; padding: 28px 20px max(28px, env(safe-area-inset-bottom)) }
+  main { width: 100%; max-width: 440px; margin: auto; display: flex; flex-direction: column; gap: 18px }
+  h1 { font-size: 26px; line-height: 1.2 }
+  p { color: #a9b1c0 }
+  button { display: block; width: 100%; border: 0; border-radius: 14px; padding: 16px; font: 600 18px system-ui, sans-serif;
+    background: #569cff; color: #081428 }
+  button:disabled { background: #232730; color: #8b93a3 }
+  .note { font-size: 14px }
+  #orb { width: 200px; height: 200px; margin: 12px auto; border-radius: 50%; display: grid; place-items: center;
+    background: #171a20; border: 2px solid #232730; position: relative }
+  #level { position: absolute; inset: 0; border-radius: 50%; background: #569cff; opacity: .3; transform: scale(.2) }
+  #orb span { position: relative; font-weight: 600 }
+  #status { text-align: center; color: #e9ecf1; font-size: 19px; font-weight: 600; min-height: 58px }
+  [hidden] { display: none !important }
+</style>
+</head>
+<body>
+<main>
+  <section id="lost" hidden>
+    <h1>Scan the code on your PC</h1><br>
+    <p>This page turns your phone into the microphone for BassBridge. In BassBridge, choose <b>Calibrate with mic</b>,
+      then <b>Use my phone</b>, and point this phone's camera at the code.</p>
+  </section>
+  <section id="mic" hidden>
+    <h1>Use this phone as the microphone</h1><br>
+    <p>Hold it, or rest it, where your head normally is. Keep this page open.</p>
+    <div id="orb"><div id="level"></div><span id="word">Connecting</span></div>
+    <p id="status" role="status"></p>
+    <button id="start" disabled>Start microphone</button><br>
+    <p class="note">The sound goes straight to your PC over your Wi-Fi, encrypted. It is not sent to any website.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+// What the code on the PC says: version, address, port, one-time password and the hash of the PC's certificate.
+// It comes after the # of the address, which browsers never send to the website.
+function pc() {
+  try {
+    const b = Uint8Array.from(atob(location.hash.slice(1).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    if (b.length !== 55 || b[0] !== 1) return null;
+    const hex = (x, by) => Array.from(x, v => v.toString(16).padStart(2, '0')).join(by);
+    return { ip: b.slice(1, 5).join('.'), port: b[5] << 8 | b[6], password: hex(b.slice(7, 23), ''),
+      hash: hex(b.slice(23), ':').toUpperCase() };
+  } catch { return null }
+}
+
+// Connects without a server in between. Normally one would pass this phone's offer to the PC and the PC's answer
+// back. Here the code already holds all that the answer would say, and the PC needs nothing from the offer.
+async function connect(to) {
+  const link = new RTCPeerConnection(), channel = link.createDataChannel('sound');
+  channel.binaryType = 'arraybuffer';
+  try {
+    await link.setLocalDescription(await link.createOffer());
+    await link.setRemoteDescription({ type: 'answer', sdp: ['v=0', 'o=- 0 0 IN IP4 0.0.0.0', 's=-', 't=0 0', 'a=ice-lite',
+      'a=group:BUNDLE 0', `m=application ${to.port} UDP/DTLS/SCTP webrtc-datachannel`, `c=IN IP4 ${to.ip}`, 'a=mid:0',
+      'a=ice-ufrag:bass', `a=ice-pwd:${to.password}`, `a=fingerprint:sha-256 ${to.hash}`, 'a=setup:passive',
+      'a=sctp-port:5000', 'a=max-message-size:65536', `a=candidate:1 1 udp 2130706431 ${to.ip} ${to.port} typ host`,
+      'a=end-of-candidates', ''].join('\r\n') });
+    await new Promise((open, fail) => {
+      const timer = setTimeout(() => fail(new Error('timeout')), 8000);
+      channel.onopen = () => { clearTimeout(timer); open() };
+      channel.onclose = () => { clearTimeout(timer); fail(new Error('closed')) };
+    });
+  } catch (e) { link.close(); throw e }
+  return { link, channel };
+}
+
+let pcLink = null; // while connected
+
+// Keeps a connection to the PC for as long as the page is open.
+async function stayConnected(to) {
+  for (let tries = 0; ; tries++) {
+    try { pcLink = await connect(to) } catch {
+      if (tries >= 1) say('Cannot reach the PC', 'Is this phone on the same Wi-Fi? On the PC, keep the code on screen and click “Allow in firewall”.');
+      await pause(1000); continue;
+    }
+    tries = 0;
+    const { link, channel } = pcLink;
+    channel.onmessage = e => { if (typeof e.data === 'string') $('status').textContent = e.data };
+    if (!listening) say('Ready', '');
+    $('start').disabled = listening;
+    await new Promise(over => {
+      channel.onclose = over;
+      link.onconnectionstatechange = () => { if (['failed', 'closed'].includes(link.connectionState)) over() };
+    });
+    pcLink = null; link.close(); $('start').disabled = true;
+    say('Connecting', listening ? '' : 'Lost the PC. If it shows a new code, scan that one.');
+    await pause(500);
+  }
+}
+
+function say(word, status) { $('word').textContent = word; $('status').textContent = status }
+
+const worklet = `registerProcessor('tap', class extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0 }
+  process([input]) {
+    const x = input[0]; if (!x) return true;
+    for (const v of x) { this.buf[this.n++] = v; if (this.n === 2048) { this.port.postMessage(this.buf.slice()); this.n = 0 } }
+    return true } })`;
+
+let listening = false;
+$('start').onclick = async () => {
+  listening = true; $('start').hidden = true; say('Starting', '');
+  const undo = []; // lets go of everything again, however this ends
+  let problem;
+  try { await stream(await listen(undo)) } catch (e) { problem = e }
+  undo.reverse().forEach(f => f().catch(() => {}));
+  listening = false; $('start').hidden = false; $('start').disabled = !pcLink;
+  say(pcLink ? 'Stopped' : 'Connecting', problem.name === 'NotAllowedError'
+    ? 'The microphone was not allowed. Reload this page and tap Allow.' : problem.message);
+};
+
+function whenVisible(undo, action) {
+  const changed = () => { if (!document.hidden) action() };
+  document.addEventListener('visibilitychange', changed);
+  undo.push(async () => document.removeEventListener('visibilitychange', changed));
+}
+
+// Opens the microphone. Its sound gathers in `queue`.
+async function listen(undo) {
+  const wanted = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const media = await navigator.mediaDevices.getUserMedia({ audio: wanted });
+  const track = media.getAudioTracks()[0];
+  undo.push(async () => track.stop());
+  const mic = { track, queue: [], peak: 0, rate: 0, open: true, problem: null };
+  undo.push(async () => { mic.open = false });
+  const take = x => { mic.queue.push(x); for (const v of x) mic.peak = Math.max(mic.peak, Math.abs(v)) };
+  await (window.MediaStreamTrackProcessor ? readTrack : tapAudio)(mic, media, take, undo);
+  $('word').textContent = 'Listening';
+  keepAwake(undo);
+  draw(mic);
+  return mic;
+}
+
+// Straight from the microphone. Web Audio runs on the speaker's clock and skips to keep up.
+async function readTrack(mic, media, take, undo) {
+  const reader = new MediaStreamTrackProcessor({ track: mic.track, maxBufferSize: 200 }).readable.getReader();
+  undo.push(() => reader.cancel());
+  const next = async () => {
+    const { value, done } = await reader.read();
+    if (done) return false;
+    try {
+      const x = new Float32Array(value.numberOfFrames);
+      value.copyTo(x, { planeIndex: 0, format: 'f32-planar' });
+      mic.rate = value.sampleRate; take(x);
+    } finally { value.close() }
+    return true };
+  if (!await next()) throw new Error('The microphone sent nothing. Start it again.');
+  (async () => { while (await next()); })().catch(e => mic.problem = e);
+}
+
+async function tapAudio(mic, media, take, undo) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  undo.push(() => ctx.close());
+  await ctx.resume();
+  const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }));
+  try { await ctx.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
+  const tap = new AudioWorkletNode(ctx, 'tap', { channelCount: 1, channelCountMode: 'explicit' });
+  tap.port.onmessage = e => take(e.data);
+  ctx.createMediaStreamSource(media).connect(tap).connect(ctx.destination); // silent, but keeps it running
+  whenVisible(undo, () => ctx.resume().catch(() => {}));
+  mic.rate = ctx.sampleRate;
+}
+
+function keepAwake(undo) {
+  let lock, over = false;
+  const awake = async () => {
+    try { lock = await navigator.wakeLock.request('screen'); if (over) await lock.release() } catch {} };
+  undo.push(async () => { over = true; await lock?.release() });
+  whenVisible(undo, awake); // hiding the page ends the lock
+  awake();
+}
+
+function draw(mic) {
+  if (!mic.open) return;
+  const db = 20 * Math.log10(mic.peak + 1e-5); mic.peak *= .85;
+  $('level').style.transform = `scale(${Math.min(1, Math.max(.12, (db + 70) / 70))})`;
+  requestAnimationFrame(() => draw(mic));
+}
+
+// Sends sound until something goes wrong, which it throws. First comes a line of text about the microphone.
+async function stream(mic) {
+  const got = mic.track.getSettings();
+  const about = JSON.stringify({ rate: mic.rate, ec: !!got.echoCancellation, ns: !!got.noiseSuppression, agc: !!got.autoGainControl });
+  const lost = () => new Error('Lost the PC. If it shows a new code, scan that one.');
+  if (!pcLink) throw lost();
+  const { channel } = pcLink;
+  channel.send(about);
+  for (;;) {
+    if (mic.problem) throw mic.problem;
+    if (mic.track.readyState !== 'live') throw new Error('The microphone was taken away. Start it again.');
+    if (channel.readyState !== 'open' || channel.bufferedAmount > 4e6) throw lost();
+    for (const x of mic.queue.splice(0)) {
+      for (let i = 0; i < x.length; i += 4000) channel.send(x.slice(i, i + 4000)); // every browser takes 16 KB
+    }
+    await pause(20);
+  }
+}
+
+const to = pc();
+$(to ? 'mic' : 'lost').hidden = false;
+if (to) stayConnected(to);
+addEventListener('hashchange', () => location.reload());
+</script>
+</body>
+</html>
