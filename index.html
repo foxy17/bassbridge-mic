@@ -81,6 +81,7 @@ async function connect(to) {
 }
 
 let pcLink = null; // while connected
+let finished = false; // the PC said goodbye
 
 // Keeps a connection to the PC for as long as the page is open.
 async function stayConnected(to) {
@@ -91,14 +92,18 @@ async function stayConnected(to) {
     }
     tries = 0;
     const { link, channel } = pcLink;
-    channel.onmessage = e => { if (typeof e.data === 'string') $('status').textContent = e.data };
+    let ended = () => {};
+    channel.onmessage = e => {
+      if (e.data === 'bye') { finished = true; ended() } else if (typeof e.data === 'string') $('status').textContent = e.data };
     if (!listening) say('Ready', '');
     $('start').disabled = listening;
     await new Promise(over => {
       channel.onclose = over;
+      ended = over;
       link.onconnectionstatechange = () => { if (['failed', 'closed'].includes(link.connectionState)) over() };
     });
     pcLink = null; link.close(); $('start').disabled = true;
+    if (finished) return say('Finished', 'You can close this page. To measure again, scan the new code.');
     say('Connecting', listening ? '' : 'Lost the PC. If it shows a new code, scan that one.');
     await pause(500);
   }
@@ -120,7 +125,8 @@ $('start').onclick = async () => {
   let problem;
   try { await stream(await listen(undo)) } catch (e) { problem = e }
   undo.reverse().forEach(f => f().catch(() => {}));
-  listening = false; $('start').hidden = false; $('start').disabled = !pcLink;
+  listening = false; if (finished) return;
+  $('start').hidden = false; $('start').disabled = !pcLink;
   say(pcLink ? 'Stopped' : 'Connecting', problem.name === 'NotAllowedError'
     ? 'The microphone was not allowed. Reload this page and tap Allow.' : problem.message);
 };
@@ -196,7 +202,8 @@ function draw(mic) {
 // Sends sound until something goes wrong, which it throws. First comes a line of text about the microphone.
 async function stream(mic) {
   const got = mic.track.getSettings();
-  const about = JSON.stringify({ rate: mic.rate, ec: !!got.echoCancellation, ns: !!got.noiseSuppression, agc: !!got.autoGainControl });
+  const about = JSON.stringify({ rate: mic.rate, ec: !!got.echoCancellation, ns: !!got.noiseSuppression, agc: !!got.autoGainControl,
+    device: navigator.userAgent.match(/iPhone|iPad|Android/)?.[0] ?? '' });
   const lost = () => new Error('Lost the PC. If it shows a new code, scan that one.');
   if (!pcLink) throw lost();
   const { channel } = pcLink;
