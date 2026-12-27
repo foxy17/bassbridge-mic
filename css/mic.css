@@ -1,0 +1,45 @@
+body {
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+  padding: 20px var(--edge) max(24px, env(safe-area-inset-bottom));
+}
+
+.home { align-self: start; font-weight: 750; font-stretch: 112%; text-decoration: none; padding: 8px 0; }
+
+main { display: grid; width: 100%; max-width: 440px; margin: auto; gap: 20px; padding: 16px 0; }
+h1 { font-size: clamp(1.9rem, 8.5vw, 2.6rem); letter-spacing: -.02em; }
+h1 + p { margin-top: 12px; }
+
+/* A woofer seen from the front. The cap swells with the loudness. */
+#cone {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(62vw, 230px);
+  aspect-ratio: 1;
+  margin: 4px auto;
+  border: 14px solid var(--ink);
+  border-radius: 50%;
+  background: #d99f0c;
+}
+#cap {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 68%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--ink);
+  transform: scale(.88);
+  will-change: transform;
+}
+#word { position: relative; max-width: 6.5em; color: var(--bone); font-weight: 650; line-height: 1.15; text-align: center; }
+
+#status { min-height: 3.1em; font-weight: 600; text-align: center; }
+.action { width: 100%; }
+.note { color: var(--ink-soft); font-size: .9375rem; }
+
+#processing { display: grid; border-top: 2px solid; }
+#processing div { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #17130a55; }
+#processing dd { font-weight: 700; }

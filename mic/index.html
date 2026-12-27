@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f2bc1b">
+<title>Microphone | BassBridge</title>
+<meta name="description" content="Check your microphone, or use your phone as the microphone that calibrates your speakers.">
+<link rel="icon" href="../img/icon.svg">
+<link rel="stylesheet" href="../css/base.css">
+<link rel="stylesheet" href="../css/mic.css">
+<script type="module" src="../js/mic/main.js"></script>
+</head>
+<body>
+<a class="home" href="../">BassBridge</a>
+<main>
+  <div data-mode="calibrate" hidden>
+    <h1>Use this phone as the microphone</h1>
+    <p>Hold it, or rest it, where your head normally is. Keep this page open.</p>
+  </div>
+  <div data-mode="check">
+    <h1>Check your microphone</h1>
+    <p>See whether this browser passes on clean sound, which calibration needs.</p>
+  </div>
+  <noscript><p>The microphone needs JavaScript, which is turned off in this browser.</p></noscript>
+
+  <div id="cone"><div id="cap"></div><span id="word">Off</span></div>
+  <p id="status" role="status"></p>
+  <button class="action" id="start" disabled>Start microphone</button>
+
+  <dl id="processing" data-mode="check-result" hidden>
+    <div><dt>Noise suppression</dt><dd id="noiseSuppression"></dd></div>
+    <div><dt>Automatic volume</dt><dd id="autoGainControl"></dd></div>
+    <div><dt>Echo cancellation</dt><dd id="echoCancellation"></dd></div>
+  </dl>
+
+  <p class="note" data-mode="calibrate" hidden>The sound goes straight to your PC over your Wi-&#8288;Fi, encrypted. It is not sent to any website.</p>
+  <p class="note" data-mode="check"><b>To calibrate your speakers,</b> choose “Calibrate with mic” in BassBridge on your PC, then “Use my phone”, and scan the code with this phone. The sound of this check stays in your browser.</p>
+</main>
+</body>
+</html>
