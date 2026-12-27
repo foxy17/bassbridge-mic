@@ -44,33 +44,41 @@
         Calibrate with your mic</a>
     </div>
 
-    <button class="thing speaker left" type="button" data-name="Left speaker" data-crest=".13">
+    <button class="thing speaker left" type="button" data-name="Left speaker">
       <img src="img/speaker.webp" width="384" height="560" alt=""><span class="tag"></span></button>
-    <button class="thing speaker right" type="button" data-name="Right speaker" data-crest=".13">
+    <button class="thing speaker right" type="button" data-name="Right speaker">
       <img src="img/speaker.webp" width="384" height="560" alt=""><span class="tag"></span></button>
-    <button class="thing speaker bass" type="button" data-name="Bass speaker" data-crest=".34">
+    <button class="thing speaker bass" type="button" data-name="Bass speaker" data-low>
       <img src="img/round.webp" width="463" height="380" alt=""><span class="tag"></span></button>
     <div class="thing seat"><img src="img/chair.webp" width="580" height="640" alt="An armchair facing two bookshelf speakers and a round smart speaker"></div>
 
-    <div class="alignment">
-      <button class="switch" type="button" role="switch" aria-checked="true"><i></i>Line up the speakers</button>
-      <p class="apart"><span id="apart"></span><small>Drag a speaker. Sound is slowed down 400 times.</small></p>
+    <div class="sync">
+      <div class="choice" role="group" aria-label="Compare">
+        <button type="button" data-synced="false" aria-pressed="false">Without BassBridge</button>
+        <button type="button" data-synced="true" aria-pressed="true">With BassBridge</button>
+      </div>
+      <div class="heard" aria-hidden="true">
+        <span>What reaches your seat</span>
+        <div class="track"><i></i><i></i><i class="low"></i></div>
+      </div>
+      <p><strong id="verdict"></strong> <span>Drag a speaker to try it. Slowed down 400 times.</span></p>
     </div>
   </section>
 
   <section class="roles" aria-labelledby="roles-title">
     <h2 id="roles-title" data-words>Your monitor has clear sound and no bass. The smart speaker has bass and lags behind. Use both.</h2>
-    <div class="split">
-      <dl>
+    <dl>
         <div><dt>Main</dt><dd>Plays left and right, and leaves the lowest notes to the bass speaker.</dd></div>
         <div><dt>Bass</dt><dd>Plays only the lowest notes. It can stand anywhere, over Bluetooth, HDMI or USB.</dd></div>
         <div><dt>Full range</dt><dd>Plays everything, for a speaker that can do it all.</dd></div>
-      </dl>
-      <figure class="app">
-        <img src="img/room.webp" width="1300" height="1164" loading="lazy" alt="BassBridge's room view: a listener in the middle, a left and right pair in front, and a smart speaker behind to the right">
-        <figcaption>The room in BassBridge, with example speakers. Put each one where it really stands.</figcaption>
-      </figure>
-    </div>
+    </dl>
+    <figure class="app">
+      <picture>
+        <source media="(max-width: 820px)" srcset="img/app-room.webp" width="860" height="860">
+        <img src="img/app.webp" width="2096" height="1461" loading="lazy" alt="BassBridge showing a room from above: you in the middle, a left and right pair in front, and a smart speaker behind to the right">
+      </picture>
+      <figcaption>Drag each speaker to where it really stands. Shown with example speakers.</figcaption>
+    </figure>
   </section>
 
   <section class="calibration" id="calibration" aria-labelledby="calibration-title">

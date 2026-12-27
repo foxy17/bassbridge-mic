@@ -1,67 +1,123 @@
 // The room at the top of the page, whose speakers can be dragged.
-import { distance, keepInRoom, spreadMs, waits } from './room.js';
+import { distance, earliness, keepInRoom, moveTo, waits } from './room.js';
 import { SLOWDOWN, createWaves } from './waves.js';
 
 const STEP = .1; // metres per arrow key
 const KEYS = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, STEP], ArrowDown: [0, -STEP] };
 const NUMBERS = 4; // per speaker, for the shader
+const STANDS_AT = .88; // how far down its picture a speaker touches the floor
+const MARGIN = 10; // pixels around a speaker
+const FARTHEST = 4; // metres to the front
+const TOGETHER_MS = .05; // differences that show as 0.0
+const SEAT_LAYER = 50; // as in the style sheet
+const TRACK_MS = 4; // length of the arrival track
+const SETTLE_SECONDS = .25; // how gently waves move to a new wait
+const DEMO_MS = 7500; // two hits without BassBridge before it switches on
 
 const number = (style, name) => parseFloat(style.getPropertyValue(name));
+const ms = value => `${value.toFixed(1)} ms`;
+const inWords = (value, none, some) => value < TOGETHER_MS ? none : some(ms(value));
 
-/** Sets up the stage. `still` leaves out the moving waves. */
+/** Says in words what the seat hears. */
+function describe(early, names) {
+  const most = Math.max(...early);
+  if (most < TOGETHER_MS) return 'All three arrive together, as one hit.';
+  return `${names[early.indexOf(most)]} arrives ${ms(most)} too early.`;
+}
+
+/** Sets up the stage. `still` leaves out everything that moves by itself. */
 export function createStage(root, { still }) {
   const listeners = new AbortController();
   const { signal } = listeners;
-  const toggle = root.querySelector('.switch');
-  const apart = root.querySelector('#apart');
-  const speakers = Array.from(root.querySelectorAll('.speaker'), element => {
-    const style = getComputedStyle(element);
-    return {
-      element,
-      tag: element.querySelector('.tag'),
-      crest: Number(element.dataset.crest),
-      position: [number(style, '--x'), number(style, '--y')],
-      moved: false,
-    };
-  });
-  const scene = { seat: [0, 0], metre: 1, tilt: 1, strength: 1, speakers: new Float32Array(speakers.length * NUMBERS) };
+  const choices = Array.from(root.querySelectorAll('.choice button'));
+  const marks = Array.from(root.querySelectorAll('.track i'));
+  const verdict = root.querySelector('#verdict');
+  const header = document.querySelector('.top');
+  const controls = root.querySelector('.sync');
+  const seat = root.querySelector('.seat img');
+  const speakers = Array.from(root.querySelectorAll('.speaker'), element => ({
+    element,
+    tag: element.querySelector('.tag'),
+    low: 'low' in element.dataset,
+    position: [0, 0],
+    moved: false,
+    wait: 0, // seconds on screen
+  }));
+  const names = speakers.map(s => s.element.dataset.name);
+
+  const scene = {
+    seat: [0, 0], metre: 1, tilt: 1, strength: 1, speakers: new Float32Array(speakers.length * NUMBERS),
+    beforeFrame(seconds) {
+      const share = 1 - Math.exp(-seconds / SETTLE_SECONDS);
+      speakers.forEach((s, i) => {
+        const at = i * NUMBERS + 2;
+        scene.speakers[at] += (s.wait - scene.speakers[at]) * share;
+      });
+    },
+    arrived(i) {
+      const options = { duration: 420, easing: 'cubic-bezier(.16, 1, .3, 1)', composite: 'add' };
+      // Bumps add up, so hits that arrive together give one big one.
+      seat.animate([{ transform: 'scale(1.035)' }, { transform: 'scale(1)' }], options);
+      marks[i].animate([{ transform: 'scale(1.5)' }, { transform: 'scale(1)' }], options);
+    },
+  };
   const waves = still ? null : createWaves(root.querySelector('.waves'), scene);
-  let bounds;
+  let synced = still;
 
   function update() {
     const positions = speakers.map(s => s.position);
-    const waiting = toggle.ariaChecked === 'true' ? waits(positions) : positions.map(() => 0);
-    speakers.forEach(({ element, tag, crest, position, moved }, i) => {
+    const waiting = synced ? waits(positions) : positions.map(() => 0);
+    const early = earliness(positions, waiting);
+    speakers.forEach((s, i) => {
+      const { element, tag, low, position, moved } = s;
       if (moved) {
         element.style.setProperty('--x', position[0]);
         element.style.setProperty('--y', position[1]);
+        // Closer ones in front, but the small one could disappear behind the others.
+        element.style.zIndex = low ? SEAT_LAYER + 40 : Math.round(SEAT_LAYER - 10 * position[1]);
       }
       const metres = `${distance(position).toFixed(1)} m`;
-      const wait = `waits ${waiting[i].toFixed(1)} ms`;
-      tag.textContent = `${metres}, ${wait}`;
-      element.ariaLabel = `${element.dataset.name}, ${metres} away, ${wait}. Move it with the arrow keys.`;
-      scene.speakers.set([...position, waiting[i] * SLOWDOWN / 1000, crest], i * NUMBERS);
+      const timing = synced ? inWords(waiting[i], 'no wait', t => `waits ${t}`) : inWords(early[i], 'last', t => `${t} early`);
+      tag.textContent = `${metres}, ${timing}`;
+      element.ariaLabel = `${names[i]}, ${metres} away, ${timing}. Move it with the arrow keys.`;
+      s.wait = waiting[i] * SLOWDOWN / 1000;
+      scene.speakers.set(position, i * NUMBERS);
+      scene.speakers[i * NUMBERS + 3] = Number(low);
+      marks[i].style.setProperty('--at', Math.max(0, 1 - early[i] / TRACK_MS));
     });
-    apart.textContent = `Arriving ${spreadMs(positions, waiting).toFixed(1)} ms apart`;
+    verdict.textContent = describe(early, names);
+    for (const c of choices) c.ariaPressed = String((c.dataset.synced === 'true') === synced);
+  }
+
+  /** Where a speaker can stand without getting under the text or the controls. */
+  function boundsOf({ element }) {
+    const stage = root.getBoundingClientRect();
+    const pitch = root.querySelector('.pitch').getBoundingClientRect();
+    const beside = pitch.right < stage.left + stage.width * .6; // or else below the text
+    const halfWidth = Math.max(element.offsetWidth, element.querySelector('.tag').offsetWidth) / 2 + MARGIN;
+    const above = element.offsetHeight * STANDS_AT + MARGIN;
+    const below = element.offsetHeight * (1 - STANDS_AT) + element.querySelector('.tag').offsetHeight + MARGIN;
+    const x = px => (px - scene.seat[0]) / scene.metre;
+    const y = px => (scene.seat[1] - px) / (scene.metre * scene.tilt);
+    return {
+      left: x((beside ? pitch.right - stage.left : 0) + halfWidth),
+      right: x(stage.width - halfWidth),
+      front: Math.min(FARTHEST, y((beside ? header.offsetHeight : pitch.bottom - stage.top) + above)),
+      back: y((beside ? stage.height : controls.getBoundingClientRect().top - stage.top) - below),
+    };
   }
 
   function measure() {
     const style = getComputedStyle(root);
-    const { clientWidth: width, clientHeight: height } = root;
     scene.metre = number(style, '--m');
     scene.tilt = number(style, '--tilt');
-    scene.seat = [width * number(style, '--seat-x') / 100, height * number(style, '--seat-y') / 100];
-    const margin = .3;
-    const depth = scene.metre * scene.tilt;
-    bounds = {
-      left: margin - scene.seat[0] / scene.metre,
-      right: (width - scene.seat[0]) / scene.metre - margin,
-      front: scene.seat[1] / depth - 1.3,
-      back: Math.min(0, (scene.seat[1] - height) / depth + .5),
-    };
+    scene.seat = [
+      root.clientWidth * number(style, '--seat-x') / 100,
+      root.clientHeight * number(style, '--seat-y') / 100,
+    ];
     for (const s of speakers) {
       if (s.moved) {
-        s.position = keepInRoom(s.position, bounds);
+        s.position = keepInRoom(s.position, boundsOf(s));
       } else {
         const own = getComputedStyle(s.element);
         s.position = [number(own, '--x'), number(own, '--y')];
@@ -72,8 +128,25 @@ export function createStage(root, { still }) {
   }
 
   function move(speaker, position) {
-    speaker.position = keepInRoom(position, bounds);
+    const others = speakers.filter(s => s !== speaker).map(s => s.position);
+    speaker.position = moveTo(position, speaker.position, others, boundsOf(speaker));
     speaker.moved = true;
+    update();
+  }
+
+  // Shows the difference once, as soon as the choice is on screen.
+  let demo;
+  const demoStart = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    demoStart.disconnect();
+    demo = setTimeout(() => choose(true), DEMO_MS);
+  }, { threshold: 1 });
+  if (!still) demoStart.observe(controls);
+
+  function choose(on) {
+    demoStart.disconnect();
+    clearTimeout(demo);
+    synced = on;
     update();
   }
 
@@ -102,10 +175,7 @@ export function createStage(root, { still }) {
     });
   }
 
-  toggle.addEventListener('click', () => {
-    toggle.ariaChecked = String(toggle.ariaChecked !== 'true');
-    update();
-  }, { signal });
+  for (const c of choices) c.addEventListener('click', () => choose(c.dataset.synced === 'true'), { signal });
 
   // Draw only while someone can see it.
   let onScreen = true;
@@ -120,6 +190,8 @@ export function createStage(root, { still }) {
   return {
     scene,
     destroy() {
+      demoStart.disconnect();
+      clearTimeout(demo);
       listeners.abort();
       visibility.disconnect();
       size.disconnect();

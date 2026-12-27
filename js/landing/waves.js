@@ -3,6 +3,8 @@
 export const SLOWDOWN = 400;
 const SPEED = 343 / SLOWDOWN; // metres per second on screen
 const PERIOD = 3.2; // seconds between two hits
+const GAP = SPEED * PERIOD;
+const LEAD = .4; // metres a hit is behind its speaker's own beat, so that it starts out of sight
 const MAX_PIXEL_RATIO = 1.5;
 
 const VERTEX = `
@@ -18,29 +20,29 @@ uniform float metre;      // in CSS pixels
 uniform float tilt;
 uniform float time;
 uniform float strength;
-uniform vec4 speakers[3]; // x and y in metres, wait in seconds, metres between crests
+uniform vec4 speakers[3]; // x and y in metres, wait in seconds, 1 for bass
 
 const float SPEED = ${SPEED.toFixed(5)};
-const float GAP = ${(SPEED * PERIOD).toFixed(5)};
+const float GAP = ${GAP.toFixed(5)};
+const float LEAD = ${LEAD.toFixed(5)};
 const float WEAVE = 4.;   // CSS pixels per thread
 
-// Which way and how steeply the cone slopes because of one speaker.
-vec2 slope(vec2 at, vec4 speaker) {
+// The ring that a speaker sent out: its slope in xy, how much of its colour shows in z.
+vec3 ring(vec2 at, vec4 speaker) {
   vec2 away = at - speaker.xy;
   float d = length(away) + .001;
-  float reach = max(1.2 * speaker.w, .2);
-  float behind = mod(SPEED * (time - speaker.z) - d, GAP) - 1.6 * reach;
-  float k = 6.2832 / speaker.w;
-  float hit = exp(-behind * behind / (reach * reach)) * sin(k * behind);
-  // Every speaker is as loud as the others at the seat.
-  float level = length(speaker.xy) / max(d, .45);
-  return away / d * hit * min(level, 2.2) * exp(-.24 * d);
+  float width = mix(.045, .1, speaker.w);
+  float behind = (mod(SPEED * (time - speaker.z) - d - LEAD + .5 * GAP, GAP) - .5 * GAP) / width;
+  float level = exp(-.5 * d) * smoothstep(.0, .3, d);
+  float crest = exp(-behind * behind);
+  return vec3(away / d * behind * crest, crest) * level;
 }
 
 void main() {
   vec2 px = vec2(gl_FragCoord.x, height * ratio - gl_FragCoord.y) / ratio;
   vec2 at = vec2(px.x - seat.x, (seat.y - px.y) / tilt) / metre;
-  vec2 s = strength * (slope(at, speakers[0]) + slope(at, speakers[1]) + slope(at, speakers[2]));
+  vec3 left = ring(at, speakers[0]), right = ring(at, speakers[1]), low = ring(at, speakers[2]);
+  vec2 s = strength * (left.xy + right.xy + low.xy);
 
   // Twill: each thread passes over two and under two.
   vec2 cloth = (px + 2.5 * s) / WEAVE;
@@ -51,8 +53,9 @@ void main() {
 
   float light = dot(s, normalize(vec2(-.55, .83)));
   vec3 color = vec3(.949, .737, .106) * (1.01 + weave);
-  color = mix(color, vec3(.70, .44, .0), clamp(-light * 1.05, 0., .85));
-  color = mix(color, vec3(1., .93, .62), clamp(light * .95, 0., .85));
+  color = mix(color, vec3(.70, .44, .0), clamp(-light, 0., .7));
+  color = mix(color, vec3(.48, .23, .0), clamp(strength * low.z * 1.4, 0., .85));
+  color = mix(color, vec3(1., .965, .85), clamp(strength * (left.z + right.z) * 1.9, 0., .95));
   gl_FragColor = vec4(color, 1.);
 }`;
 
@@ -66,6 +69,8 @@ function compile(gl, type, source) {
 /**
  * Draws waves on `canvas`. Null without WebGL, which leaves the still image behind it.
  * `scene.speakers` holds four numbers for each speaker, `scene.strength` fades all waves.
+ * `scene.beforeFrame` gets the seconds since the last frame, `scene.arrived` the number of a
+ * speaker whose hit just reached the seat.
  */
 export function createWaves(canvas, scene) {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'low-power' });
@@ -76,6 +81,7 @@ export function createWaves(canvas, scene) {
   let frame = 0;
   let last = 0;
   let clock = 0;
+  const beats = Array(scene.speakers.length / 4).fill(0);
 
   function prepare() {
     program = gl.createProgram();
@@ -109,9 +115,21 @@ export function createWaves(canvas, scene) {
     gl.uniform1f(locations.tilt, scene.tilt);
   }
 
+  /** Tells of hits that reached the seat. */
+  function listen() {
+    beats.forEach((before, i) => {
+      const [x, y, wait] = scene.speakers.subarray(i * 4);
+      beats[i] = Math.floor((SPEED * (clock - wait) - Math.hypot(x, y) - LEAD) / GAP);
+      if (beats[i] > before) scene.arrived(i);
+    });
+  }
+
   function draw(now) {
-    clock += Math.min(now - last, 100) / 1000;
+    const seconds = Math.min(now - last, 100) / 1000;
+    clock += seconds;
     last = now;
+    scene.beforeFrame(seconds);
+    listen();
     gl.uniform1f(locations.time, clock);
     gl.uniform1f(locations.strength, scene.strength);
     gl.uniform4fv(locations.speakers, scene.speakers);

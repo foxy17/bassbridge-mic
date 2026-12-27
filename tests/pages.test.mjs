@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { flightMs, keepInRoom, spreadMs, waits } from '../js/landing/room.js';
+import { earliness, flightMs, keepInRoom, moveTo, waits } from '../js/landing/room.js';
 import { readInvitation } from '../js/mic/invitation.js';
 
 const root = new URL('../', import.meta.url);
@@ -25,16 +25,28 @@ test('waiting makes every speaker arrive with the farthest one', () => {
   const room = [[-1.1, 1.7], [1, 1.7], [1.3, .3]];
   const waiting = waits(room);
   assert.equal(Math.min(...waiting), 0);
-  assert.ok(spreadMs(room, waiting) < 1e-9);
-  assert.ok(spreadMs(room, [0, 0, 0]) > 1);
+  assert.ok(Math.max(...earliness(room, waiting)) < 1e-9);
+  assert.ok(earliness(room, [0, 0, 0])[2] > 1, 'the closest one is early');
   assert.ok(Math.abs(flightMs([0, .343]) - 1) < 1e-9);
 });
 
 test('speakers stay in the room and off the seat', () => {
   const bounds = { left: -2, right: 2, front: 2, back: 0 };
   assert.deepEqual(keepInRoom([-9, 9], bounds), [-2, 2]);
-  for (const spot of [[0, 0], [.1, .1], [0, .3]]) {
-    assert.ok(Math.hypot(...keepInRoom(spot, bounds)) >= .5499);
+  for (const spot of [[0, 0], [.1, .1], [0, .3], [.5, 0], [-.5, -.1]]) {
+    assert.ok(Math.hypot(...keepInRoom(spot, bounds)) >= .7499);
+  }
+});
+
+test('speakers never cover each other', () => {
+  const bounds = { left: -2, right: 2, front: 2, back: 0 };
+  const others = [[-1, 1.5], [2, 2]];
+  for (let x = -3; x <= 3; x += .25) {
+    for (let y = -1; y <= 3; y += .25) {
+      const [px, py] = moveTo([x, y], [0, 1], others, bounds);
+      for (const o of others) assert.ok(Math.hypot(px - o[0], py - o[1]) > .68, `${x}, ${y}`);
+      assert.ok(Math.abs(px) <= 2 && py >= 0 && py <= 2);
+    }
   }
 });
 
